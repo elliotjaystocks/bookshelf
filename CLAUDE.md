@@ -54,3 +54,7 @@ Mobile-first: base styles are the phone layout, and `min-width` queries in `em` 
 ## Fonts
 
 Self-hosted from `fonts/` via `@font-face` in `css/style.css`: Hearken (serif, headings/brand, `--font-serif`) and DefSans (body, `--font-sans`).
+
+## Icons
+
+`favicon.svg` is the master: a pink book with a Hearken ExtraBold "E" (outlined, so it needs no font). The PNGs in `icons/` are rendered from it: a 32px fallback for browsers without SVG favicons, and full-bleed versions for home screens, which add their own rounded corners. `site.webmanifest` describes the site when it's installed. All four pages carry the same icon links.
