@@ -60,8 +60,8 @@
 
 ### On the Equality of All Things
 - id: 1798382282539
-- author: Unknown Author
-- cover: covers/on-the-equality.jpg
+- author: Carlo Rovelli
+- cover: covers/on-the-equality-of-all-things.jpg
 - isbn: 1668092425
 
 ## to-read-someday
@@ -88,7 +88,7 @@
 
 ### Universal Principles of Typography
 - id: 1779445480943
-- author: Stocks, Elliot Jay
+- author: Elliot Jay Stocks
 - cover: covers/upot.png
 - isbn: 9780760383384
 
