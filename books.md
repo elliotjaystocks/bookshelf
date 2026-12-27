@@ -58,6 +58,12 @@
 - cover: https://covers.openlibrary.org/b/id/14609034-M.jpg
 - isbn: 140595745X
 
+### On the Equality of All Things
+- id: 1798382282539
+- author: Unknown Author
+- cover: https://covers.openlibrary.org/b/id/15776962-M.jpg
+- isbn: 1668092425
+
 ## to-read-someday
 
 ### There Is No Antimemetics Division
