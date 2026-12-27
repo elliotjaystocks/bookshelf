@@ -61,7 +61,7 @@
 ### On the Equality of All Things
 - id: 1798382282539
 - author: Unknown Author
-- cover: https://covers.openlibrary.org/b/id/15776962-M.jpg
+- cover: covers/on-the-equality.jpg
 - isbn: 1668092425
 
 ## to-read-someday
