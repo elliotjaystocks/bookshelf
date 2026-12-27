@@ -60,8 +60,8 @@
 
 ### On the Equality of All Things
 - id: 1798382282539
-- author: Unknown Author
-- cover: covers/on-the-equality.jpg
+- author: Carlo Rovelli
+- cover: covers/on-the-equality-of-all-things.jpg
 - isbn: 1668092425
 
 ## to-read-someday
