@@ -88,7 +88,7 @@
 
 ### Universal Principles of Typography
 - id: 1779445480943
-- author: Stocks, Elliot Jay
+- author: Elliot Jay Stocks
 - cover: covers/upot.png
 - isbn: 9780760383384
 
