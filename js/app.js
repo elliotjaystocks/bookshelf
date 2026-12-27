@@ -1317,7 +1317,7 @@
 
   var NAV_LINKS = [
     { href: 'index.html',   label: 'Reading' },
-    { href: 'to-read.html', label: 'To Read' },
+    { href: 'to-read.html', label: 'To read' },
     { href: 'archive.html', label: 'Archive' },
   ];
 
@@ -1411,7 +1411,7 @@
   }
 
   // =============================================================
-  // TABS  (shared by To Read and Archive pages)
+  // TABS  (shared by To read and Archive pages)
   // =============================================================
 
   function initTabs(tabs) {
@@ -1650,7 +1650,6 @@
             : '<div class="book-detail-placeholder"><span>' + escapeHtml(book.title) + '</span></div>',
         '</div>',
         '<div class="book-detail-info">',
-          '<span class="book-detail-list-badge">' + escapeHtml(LISTS[currentList] || currentList) + '</span>',
           '<h1 class="book-detail-title">' + escapeHtml(book.title)  + '</h1>',
           '<p class="book-detail-author">'  + escapeHtml(book.author) + '</p>',
           bookDatesHtml(book),

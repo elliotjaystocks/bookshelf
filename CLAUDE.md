@@ -49,7 +49,7 @@ All four pages share one JS file (`js/app.js`) and one CSS file (`css/style.css`
 
 ## CSS conventions
 
-Mobile-first: base styles are the phone layout, and `min-width` queries in `em` add to them (37.5em shows the nav links in place of the hamburger; 42.5em is the roomier desktop layout). Values come from `:root` tokens; larger type sizes are fluid `clamp()`s; alpha colours are 8-digit hex. Use `--accent-strong` instead of `--accent` for text, or behind white text (4.5:1 contrast). Prefer extending existing class names over renaming them.
+Mobile-first: base styles are the phone layout, and `min-width` queries in `em` add to them (37.5em shows the nav links in place of the hamburger; 42.5em is the roomier desktop layout). Values come from `:root` tokens; larger type sizes are fluid `clamp()`s; alpha colours are 8-digit hex. Use `--accent-text` instead of `--accent` for text, and `--accent-strong` behind white text (4.5:1 contrast). Dark mode follows the system setting and only overrides the semantic tokens, so rules should use those (`--text`, `--surface`, `--border`, `--bar`) rather than `--dark`, `--white` or `--light-gray`, unless a colour is meant to stay the same in both. Prefer extending existing class names over renaming them.
 
 ## Fonts
 
