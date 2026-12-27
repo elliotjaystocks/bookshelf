@@ -103,12 +103,14 @@ All your books live in `books.md` at the root of this repository. It's plain Mar
 
 When you're connected, each book's page has **Move book** and **Edit details** buttons. Editing lets you fix the title or author, set the dates you started and finished it, and upload a new cover (resized automatically and saved to `covers/`). The app also fills in those dates for you: a book gets a `started` date when it moves to *Currently reading*, and a `finished` or `abandoned` date when it moves to the archive.
 
-If you edit `books.md` manually, push the change via GitHub Desktop and reload the app; it checks GitHub for changes on every page load. You can add your own fields to a book (e.g. `- notes: …` or `- finished: 2026-11-01`) and the app will keep them when it saves.
+If you edit `books.md` manually, push the change via GitHub Desktop and reload the app; it checks GitHub for changes on every page load. You can add your own fields to a book (e.g. `- notes: …` or `- finished: 2026-11-01`) and the app will keep them when it saves. Any other text you write is kept too, though the app doesn't show it. That includes whole sections: books under a heading other than the five above stay in the file but won't appear in the app.
 
 ---
 
 ## Security note
 
 Your personal access token is stored in your **browser's localStorage** on the device you use to access the app. It never leaves your browser except to make requests directly to the GitHub API over HTTPS. The token is scoped to this one repository and can only read/write file contents — it cannot access anything else on your account.
+
+When the token expires, the app shows the read-only public copy and asks you to reconnect with a new one. To remove the token from a device, open **Settings** and click **Disconnect**.
 
 If you ever need to revoke it, go to **GitHub → Settings → Developer settings → Fine-grained tokens** and delete the `Bookshelf` token.

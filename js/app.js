@@ -23,13 +23,14 @@
   var LIST_PAGE = {
     'currently-reading': 'index.html',
     'to-read-bought':    'to-read.html',
-    'to-read-someday':   'to-read.html',
+    'to-read-someday':   'to-read.html#to-read-someday',
     'archive-finished':  'archive.html',
-    'archive-abandoned': 'archive.html',
+    'archive-abandoned': 'archive.html#archive-abandoned',
   };
 
   var CONFIG_KEY  = 'bookshelf_github_config';
-  var SESSION_KEY = 'bookshelf_session';
+  var SESSION_KEY = 'bookshelf_session_v2';  // change this whenever parseMarkdown's output changes shape
+  var UNDO_KEY    = 'bookshelf_undo';
   var FILE_PATH   = 'books.md';
 
   // =============================================================
@@ -42,65 +43,156 @@
     return db;
   }
 
+  // Anything in books.md the app doesn't understand is kept, so saving never
+  // loses edits made by hand:
+  //   db._intro     text above the first section, if it isn't the usual heading
+  //   db._notes     text at the top of a section, by list key
+  //   db._unknown   whole sections with other headings: { after: <list key>, text }
+  //   book._lines   a book's lines in their original order, only set when it has
+  //                 some that aren't fields: { key: 'author' } or a raw string
+  var DEFAULT_INTRO = '# Bookshelf';
+
+  function trimBlankLines(str) {
+    return str.replace(/^(?:[ \t]*\n)+/, '').replace(/\s+$/, '');
+  }
+
+  function parseBook(text) {
+    var lines  = trimBlankLines(text).split('\n');
+    var book   = { title: lines[0].trim() };
+    var layout = [];
+    var hasRaw = false;
+
+    lines.slice(1).forEach(function (line) {
+      var match = line.match(/^- (\w+): (.*\S)\s*$/);
+      // A repeated field, or one that clashes with our own names, stays as raw text
+      if (match && match[1] !== '_lines' && !(match[1] in book)) {
+        book[match[1]] = match[2].trim();
+        layout.push({ key: match[1] });
+      } else {
+        layout.push(line);
+        if (line.trim()) hasRaw = true;
+      }
+    });
+
+    if (hasRaw) book._lines = layout;
+    return book;
+  }
+
   function parseMarkdown(md) {
     var db = createEmptyDB();
     if (!md || !md.trim()) return db;
 
-    var parts = md.split(/^## /m);
+    var parts = md.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').split(/^## /m);
+    var intro = parts[0].trim();
+    if (intro !== DEFAULT_INTRO) db._intro = intro;
 
+    var lastList = '';
     parts.slice(1).forEach(function (part) {
-      var lines   = part.split('\n');
-      var section = lines[0].trim();
-      if (!Object.prototype.hasOwnProperty.call(db, section)) return;
+      var section = part.split('\n')[0].trim();
+      if (!Object.prototype.hasOwnProperty.call(LISTS, section)) {
+        db._unknown = db._unknown || [];
+        db._unknown.push({ after: lastList, text: '## ' + part.replace(/\s+$/, '') });
+        return;
+      }
+      lastList = section;
 
-      var body      = lines.slice(1).join('\n');
-      var bookParts = body.split(/^### /m).slice(1);
-
-      bookParts.forEach(function (bookPart) {
-        var bookLines = bookPart.split('\n');
-        var title     = bookLines[0].trim();
-        if (!title) return;
-
-        var book = { title: title };
-        bookLines.slice(1).forEach(function (line) {
-          var match = line.match(/^- (\w+): (.+)$/);
-          if (match) book[match[1]] = match[2].trim();
-        });
-        db[section].push(book);
+      var blocks = part.split('\n').slice(1).join('\n').split(/^### /m);
+      var notes  = [trimBlankLines(blocks[0])];
+      blocks.slice(1).forEach(function (block) {
+        if (block.split('\n')[0].trim()) db[section].push(parseBook(block));
+        else notes.push('### ' + block.replace(/\s+$/, ''));
       });
+      notes = notes.filter(Boolean).join('\n\n');
+      if (notes) {
+        db._notes = db._notes || {};
+        db._notes[section] = db._notes[section] ? db._notes[section] + '\n\n' + notes : notes;
+      }
     });
 
+    ensureIds(db);
     return db;
   }
 
-  var CORE_FIELDS = ['title', 'id', 'author', 'cover', 'isbn'];
-
-  function serializeMarkdown(db) {
-    var md = '# Bookshelf\n';
-    Object.keys(db).forEach(function (section) {
-      md += '\n## ' + section + '\n';
-      db[section].forEach(function (book) {
-        md += '\n### ' + book.title + '\n';
-        md += '- id: '     + book.id     + '\n';
-        md += '- author: ' + (book.author || 'Unknown') + '\n';
-        if (book.cover) md += '- cover: ' + book.cover + '\n';
-        if (book.isbn)  md += '- isbn: '  + book.isbn  + '\n';
-
-        // Keep any extra fields added to books.md by hand (notes, dates, etc.)
-        Object.keys(book).forEach(function (key) {
-          if (CORE_FIELDS.indexOf(key) !== -1 || !book[key]) return;
-          md += '- ' + key + ': ' + book[key] + '\n';
-        });
+  // Books added by hand may have no id, or one copied from another book.
+  // They get one from their title, which stays the same on every load.
+  function ensureIds(db) {
+    var taken   = {};
+    var missing = [];
+    Object.keys(LISTS).forEach(function (listId) {
+      db[listId].forEach(function (book) {
+        if (book.id && !taken['#' + book.id]) taken['#' + book.id] = true;
+        else missing.push(book);
       });
     });
-    return md + '\n';
+    missing.forEach(function (book) {
+      var base = 'book-' + slugify(book.title);
+      var id   = base;
+      for (var n = 2; taken['#' + id]; n++) id = base + '-' + n;
+      taken['#' + id] = true;
+      book.id = id;
+    });
   }
+
+  var CORE_FIELDS = ['id', 'author', 'cover', 'isbn'];
+
+  function serializeBook(book) {
+    var keys = CORE_FIELDS.concat(Object.keys(book).filter(function (key) {
+      return CORE_FIELDS.indexOf(key) === -1 && key !== 'title' && key !== '_lines';
+    })).filter(function (key) { return book[key]; });
+
+    function fieldLine(key) { return '- ' + key + ': ' + book[key]; }
+
+    var lines;
+    if (!book._lines) {
+      lines = keys.map(fieldLine);
+    } else {
+      // Keep the hand-made layout, putting any new fields after the last existing one
+      var placed = {};
+      var insertAt = 0;
+      lines = [];
+      book._lines.forEach(function (entry) {
+        if (typeof entry === 'string') {
+          var continues = insertAt === lines.length && /^\s+\S/.test(entry);  // an indented line carries on the field above
+          lines.push(entry);
+          if (continues) insertAt = lines.length;
+          return;
+        }
+        placed[entry.key] = true;
+        if (book[entry.key]) lines.push(fieldLine(entry.key));
+        insertAt = lines.length;
+      });
+      var added = keys.filter(function (key) { return !placed[key]; }).map(fieldLine);
+      lines = lines.slice(0, insertAt).concat(added, lines.slice(insertAt));
+    }
+    return ['### ' + book.title].concat(lines).join('\n');
+  }
+
+  function serializeMarkdown(db) {
+    var blocks = [db._intro === undefined ? DEFAULT_INTRO : db._intro];
+
+    function addUnknownAfter(listId) {
+      (db._unknown || []).forEach(function (section) {
+        if (section.after === listId) blocks.push(section.text);
+      });
+    }
+
+    addUnknownAfter('');
+    Object.keys(LISTS).forEach(function (listId) {
+      blocks.push('## ' + listId);
+      if (db._notes && db._notes[listId]) blocks.push(db._notes[listId]);
+      db[listId].forEach(function (book) { blocks.push(serializeBook(book)); });
+      addUnknownAfter(listId);
+    });
+    return blocks.filter(Boolean).join('\n\n') + '\n\n';
+  }
+
+  var UNKNOWN_AUTHOR = 'Unknown Author';
 
   function createBook(data) {
     return {
       id:     String(Date.now()),
       title:  (data.title  || 'Unknown Title').trim(),
-      author: (data.author || 'Unknown Author').trim(),
+      author: (data.author || UNKNOWN_AUTHOR).trim(),
       cover:  data.cover || '',
       isbn:   data.isbn  || '',
     };
@@ -238,6 +330,12 @@
     return 'https://covers.openlibrary.org/b/id/' + coverId + '-' + (size || 'M') + '.jpg';
   }
 
+  // Open Library's -M covers are only 180px wide, so anything bigger than a
+  // search thumbnail uses the -L version
+  function largeCover(url) {
+    return (url || '').replace(/^(https:\/\/covers\.openlibrary\.org\/.+)-[SM]\.jpg$/, '$1-L.jpg');
+  }
+
   function searchBooks(query) {
     var params = new URLSearchParams({
       q:      query.trim(),
@@ -254,7 +352,7 @@
         var cover = doc.cover_i ? coverFromId(doc.cover_i) : (isbn ? 'https://covers.openlibrary.org/b/isbn/' + isbn + '-M.jpg' : null);
         return {
           title:  doc.title || 'Unknown Title',
-          author: (doc.author_name || [])[0] || 'Unknown Author',
+          author: (doc.author_name || [])[0] || UNKNOWN_AUTHOR,
           isbn:   isbn,
           cover:  cover,
           year:   doc.first_publish_year || '',
@@ -270,6 +368,14 @@
   var _db   = null;
   var _sha  = null;
   var _etag = null;
+
+  // Set when GitHub won't accept the saved token: a message for the owner, who
+  // sees the public copy, without editing controls, until they reconnect
+  var _authProblem = null;
+
+  function canEdit() {
+    return isConfigured() && !_authProblem;
+  }
 
   // Right after a save, GitHub can briefly serve the previous version of the
   // file, so a copy we've just written is trusted for this long without asking.
@@ -307,13 +413,15 @@
 
   // The cache is only a shortcut: every load asks GitHub whether books.md has
   // changed (a cheap 304 when it hasn't), so edits made elsewhere always show up.
+  function loadPublicDB() {
+    return readPublicFile().then(function (md) {
+      _db = md ? parseMarkdown(md) : createEmptyDB();
+      return _db;
+    });
+  }
+
   function loadDB() {
-    if (!isConfigured()) {
-      return readPublicFile().then(function (md) {
-        _db = md ? parseMarkdown(md) : createEmptyDB();
-        return _db;
-      });
-    }
+    if (!isConfigured()) return loadPublicDB();
 
     var cached = readCache();
     if (cached && cached.savedAt && Date.now() - cached.savedAt < JUST_SAVED_MS) {
@@ -321,12 +429,30 @@
     }
 
     return readFile(cached && cached.etag).then(function (result) {
-      return result.notModified ? useCache(cached) : applyFile(result);
+      if (result.notModified) return useCache(cached);
+      if (result.content === null) {
+        var missing = new Error('books.md not found');
+        missing.status = 404;
+        throw missing;
+      }
+      return applyFile(result);
     }).catch(function (err) {
       // Offline or GitHub unreachable (no HTTP status): fall back to the cache
       if (cached && !err.status) return useCache(cached);
-      throw err;
+
+      // Otherwise show the public copy, and say why it can't be edited
+      console.error(err);
+      return loadPublicDB().then(function (db) {
+        _authProblem = authProblemMessage(err.status);
+        return db;
+      });
     });
+  }
+
+  function authProblemMessage(status) {
+    if (status === 401) return 'Your GitHub token has expired or been revoked, so this is the read-only public copy.';
+    if (status === 403 || status === 404) return 'GitHub wouldn’t open books.md with your token, so this is the read-only public copy.';
+    return 'GitHub isn’t responding properly, so this is the read-only public copy.';
   }
 
   function initDB() {
@@ -347,6 +473,7 @@
   // so we fetch the latest version, reapply the change and try once more.
   function commitChange(message, change, isRetry) {
     if (!_db) return Promise.reject(new Error('Database not loaded'));
+    if (!canEdit()) return Promise.reject(new Error('Reconnect to GitHub before making changes.'));
     var next = JSON.parse(JSON.stringify(_db));
 
     return Promise.resolve().then(function () {
@@ -373,13 +500,22 @@
     return db[listId].splice(idx, 1)[0];
   }
 
+  // The list a book is on, whichever that is now; null if it's gone.
+  // `hint` is checked first (links used to include the list).
+  function findList(db, bookId, hint) {
+    var ids = Object.keys(LISTS);
+    if (ids.indexOf(hint) !== -1) ids.unshift(hint);
+    return ids.find(function (listId) {
+      return db[listId].some(function (b) { return b.id === bookId; });
+    }) || null;
+  }
+
   function bookTitle(bookId, listId) {
     var book = (_db && _db[listId] || []).find(function (b) { return b.id === bookId; });
     return book ? book.title : 'book';
   }
 
-  function addBook(bookData, listId) {
-    var book = createBook(bookData);
+  function addBook(book, listId) {
     stampDate(book, listId);
     return commitChange('Add ' + book.title + ' to ' + LISTS[listId], function (db) {
       db[listId].push(book);
@@ -387,10 +523,19 @@
     });
   }
 
+  // Resolves to what restoreBook() needs to put the book back
   function removeBook(bookId, listId) {
     var message = 'Remove ' + bookTitle(bookId, listId) + ' from ' + LISTS[listId];
     return commitChange(message, function (db) {
-      takeBook(db, bookId, listId);
+      var index = db[listId].findIndex(function (b) { return b.id === bookId; });
+      return { book: takeBook(db, bookId, listId), listId: listId, index: index };
+    });
+  }
+
+  function restoreBook(removed) {
+    return commitChange('Restore ' + removed.book.title + ' to ' + LISTS[removed.listId], function (db) {
+      if (findList(db, removed.book.id)) return;  // already back
+      db[removed.listId].splice(removed.index, 0, removed.book);
     });
   }
 
@@ -460,18 +605,76 @@
     return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   }
 
-  function showToast(message, type) {
+  // Pass `action` ({ label, onClick }) for a button. Those toasts stay longer,
+  // and wait while they're hovered or focused.
+  function showToast(message, type, action) {
     var container = document.getElementById('toast-container');
     if (!container) return;
     var toast = document.createElement('div');
     toast.className = 'toast ' + (type || '');
     toast.textContent = message;
     container.appendChild(toast);
-    setTimeout(function () {
+
+    var timer = null;
+    function dismiss() {
+      clearTimeout(timer);
       toast.style.opacity   = '0';
       toast.style.transition = 'opacity 0.3s ease';
       setTimeout(function () { toast.remove(); }, 320);
-    }, 3200);
+    }
+    function startTimer() {
+      clearTimeout(timer);
+      timer = setTimeout(dismiss, action ? 10000 : 3200);
+    }
+
+    if (action) {
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'toast-action';
+      btn.textContent = action.label;
+      btn.addEventListener('click', function () {
+        btn.disabled = true;
+        dismiss();
+        action.onClick();
+      });
+      toast.appendChild(btn);
+
+      ['mouseenter', 'focusin'].forEach(function (name) {
+        toast.addEventListener(name, function () { clearTimeout(timer); });
+      });
+      ['mouseleave', 'focusout'].forEach(function (name) {
+        toast.addEventListener(name, function () { if (!btn.disabled) startTimer(); });
+      });
+    }
+    startTimer();
+  }
+
+  // Removing a book leaves its page, so the offer to undo is passed to the next one
+  function saveUndo(removed) {
+    try { sessionStorage.setItem(UNDO_KEY, JSON.stringify(removed)); } catch (e) { /* no undo offered */ }
+  }
+
+  function takeUndo() {
+    try {
+      var raw = sessionStorage.getItem(UNDO_KEY);
+      sessionStorage.removeItem(UNDO_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch (e) { return null; }
+  }
+
+  function offerUndo(removed, message, type) {
+    showToast(message, type, {
+      label: 'Undo',
+      onClick: function () {
+        restoreBook(removed).then(function () {
+          rerenderPage();
+          showToast('Restored ' + removed.book.title + '.', 'success');
+        }).catch(function (err) {
+          console.error(err);
+          offerUndo(removed, 'Could not restore ' + removed.book.title + '.', 'error');
+        });
+      },
+    });
   }
 
   function hideLoading() {
@@ -654,55 +857,86 @@
     requestAnimationFrame(function () { input.focus(); });
   }
 
+  // The add step: check the details Open Library gave us, then pick a shelf
   function showPreviewView(overlay, bookData, defaultList) {
+    var author = bookData.author === UNKNOWN_AUTHOR ? '' : bookData.author;
+    var cover  = largeCover(bookData.cover);
+
     overlay.querySelector('#modal-title').textContent = 'Add to your shelf';
 
     overlay.querySelector('#modal-body').innerHTML = [
-      '<div class="preview-book">',
-        '<div class="preview-cover">',
-          bookData.cover
-            ? '<img src="' + escapeHtml(bookData.cover) + '" alt="">'
-            : '<div class="preview-cover-placeholder"><span>' + escapeHtml(bookData.title) + '</span></div>',
+      '<form id="add-form" novalidate>',
+        '<div class="edit-cover">',
+          '<div class="preview-cover" id="add-cover-preview">',
+            cover ? '<img src="' + escapeHtml(cover) + '" alt="">' : '',
+          '</div>',
+          '<div class="edit-cover-fields">',
+            textField('add-title', 'Title', bookData.title),
+            textField('add-author', 'Author', author,
+              author ? '' : 'Open Library doesn’t list an author for this one.'),
+            coverFileField('add-cover-file', cover ? 'Use a different cover' : 'Upload a cover'),
+          '</div>',
         '</div>',
-        '<div class="preview-info">',
-          '<p class="preview-title">' + escapeHtml(bookData.title) + '</p>',
-          '<p class="preview-author">' + escapeHtml(bookData.author) + '</p>',
-        '</div>',
-      '</div>',
-      '<fieldset class="list-options">',
-        '<legend class="list-options-label">Add to…</legend>',
-        Object.keys(LISTS).map(function (id) {
-          return [
-            '<label class="list-option">',
-              '<input type="radio" name="target-list" value="' + id + '"' + (id === defaultList ? ' checked' : '') + '>',
-              '<span class="list-option-name">' + escapeHtml(LISTS[id]) + '</span>',
-            '</label>',
-          ].join('');
-        }).join(''),
-      '</fieldset>',
+        '<fieldset class="list-options">',
+          '<legend class="list-options-label">Add to…</legend>',
+          Object.keys(LISTS).map(function (id) {
+            return [
+              '<label class="list-option">',
+                '<input type="radio" name="target-list" value="' + id + '"' + (id === defaultList ? ' checked' : '') + '>',
+                '<span class="list-option-name">' + escapeHtml(LISTS[id]) + '</span>',
+              '</label>',
+            ].join('');
+          }).join(''),
+        '</fieldset>',
+        '<div id="add-feedback" role="alert"></div>',
+      '</form>',
     ].join('');
 
     overlay.querySelector('#modal-footer').innerHTML = [
-      '<button class="btn btn-ghost" id="btn-back">' + ICON_ARROW_LEFT + ' Back to results</button>',
-      '<button class="btn btn-primary" id="btn-add-confirm">Add book</button>',
+      '<button class="btn btn-ghost" type="button" id="btn-back">' + ICON_ARROW_LEFT + ' Back to search</button>',
+      '<button class="btn btn-primary" type="submit" form="add-form" id="btn-add-confirm">Add book</button>',
     ].join('');
 
     overlay.querySelector('#btn-back').addEventListener('click', function () {
       showSearchView(overlay, defaultList);
     });
 
-    var checked = overlay.querySelector('input[name="target-list"]:checked');
-    if (checked) checked.focus();
+    var feedback    = overlay.querySelector('#add-feedback');
+    var chosenCover = wireCoverUpload(
+      overlay.querySelector('#add-cover-file'), overlay.querySelector('#add-cover-preview'), feedback);
 
-    overlay.querySelector('#btn-add-confirm').addEventListener('click', function () {
+    var first = author ? overlay.querySelector('input[name="target-list"]:checked') : overlay.querySelector('#add-author');
+    if (first) first.focus();
+
+    overlay.querySelector('#add-form').addEventListener('submit', function (e) {
+      e.preventDefault();
       var selected = overlay.querySelector('input[name="target-list"]:checked');
+      var title    = overlay.querySelector('#add-title').value.trim();
       if (!selected) return;
+      if (!title) {
+        feedback.innerHTML = '<p class="settings-error">A book needs a title.</p>';
+        return;
+      }
 
       var btn = overlay.querySelector('#btn-add-confirm');
+      if (btn.disabled) return;
       btn.disabled    = true;
       btn.textContent = 'Saving…';
+      feedback.innerHTML = '';
 
-      addBook(bookData, selected.value).then(function () {
+      var book = createBook({
+        title:  title,
+        author: overlay.querySelector('#add-author').value.trim(),
+        cover:  cover,
+        isbn:   bookData.isbn,
+      });
+
+      chosenCover().then(function (dataUrl) {
+        return dataUrl ? saveCover(book, title, dataUrl) : cover;
+      }).then(function (savedCover) {
+        book.cover = savedCover;
+        return addBook(book, selected.value);
+      }).then(function () {
         closeModal();
         showToast('Added to ' + LISTS[selected.value] + '.', 'success');
         rerenderPage();
@@ -710,7 +944,7 @@
         console.error(err);
         btn.disabled    = false;
         btn.textContent = 'Add book';
-        showToast('Could not save. Check your settings.', 'error');
+        feedback.innerHTML = '<p class="settings-error">Couldn’t save: ' + escapeHtml(err.message) + '</p>';
       });
     });
   }
@@ -777,6 +1011,7 @@
           '<div id="settings-feedback"></div>',
         '</div>',
         '<div class="modal-footer">',
+          isConfigured() ? '<button class="btn btn-danger" id="btn-disconnect">Disconnect</button>' : '',
           '<button class="btn btn-secondary" id="btn-settings-cancel">Cancel</button>',
           '<button class="btn btn-primary" id="btn-settings-save">Save &amp; connect</button>',
         '</div>',
@@ -785,6 +1020,27 @@
 
     overlay.querySelector('.modal-close').addEventListener('click', closeModal);
     overlay.querySelector('#btn-settings-cancel').addEventListener('click', closeModal);
+
+    // Asks twice, because GitHub won't show the token again
+    var btnDisconnect = overlay.querySelector('#btn-disconnect');
+    if (btnDisconnect) {
+      btnDisconnect.addEventListener('click', function () {
+        if (!btnDisconnect.dataset.sure) {
+          btnDisconnect.dataset.sure = 'true';
+          btnDisconnect.textContent  = 'Yes, disconnect';
+          overlay.querySelector('#settings-feedback').innerHTML =
+            '<p class="settings-error" role="alert">This forgets the token on this device. ' +
+            'GitHub won’t show it to you again, so you’ll need a saved copy or a new one to reconnect.</p>';
+          overlay.querySelector('#settings-feedback').scrollIntoView({ block: 'nearest' });
+          return;
+        }
+        saveConfig(null);
+        try {
+          [SESSION_KEY, UNDO_KEY, COVER_PREVIEW_KEY].forEach(function (key) { sessionStorage.removeItem(key); });
+        } catch (e) { /* sessionStorage unavailable */ }
+        location.reload();
+      });
+    }
 
     overlay.querySelector('#btn-settings-save').addEventListener('click', function () {
       var username = overlay.querySelector('#cfg-username').value.trim();
@@ -898,7 +1154,7 @@
   }
 
   function coverSrc(cover) {
-    return readCoverPreviews()[cover] || cover;
+    return readCoverPreviews()[cover] || largeCover(cover);
   }
 
   function slugify(str) {
@@ -912,7 +1168,7 @@
   // covers/<title>.jpg, unless another book already uses that file
   function coverPathFor(book, title) {
     var path = 'covers/' + slugify(title) + '.jpg';
-    var taken = Object.keys(_db || {}).some(function (listId) {
+    var taken = !!_db && Object.keys(LISTS).some(function (listId) {
       return _db[listId].some(function (b) { return b.id !== book.id && b.cover === path; });
     });
     return taken ? 'covers/' + slugify(title) + '-' + book.id + '.jpg' : path;
@@ -943,12 +1199,53 @@
     });
   }
 
+  function coverFileField(id, label) {
+    return [
+      '<div class="field">',
+        '<label for="' + id + '">' + label + '</label>',
+        '<input type="file" id="' + id + '" accept="image/*">',
+        '<p class="field-note">Resized to ' + COVER_WIDTH + '&#8201;px wide and saved to <code>covers/</code> in your repo.</p>',
+      '</div>',
+    ].join('');
+  }
+
+  // Previews a chosen cover file. Returns a function that resolves to its
+  // resized data URL, or null if no (valid) file is chosen.
+  function wireCoverUpload(fileInput, preview, feedback) {
+    var chosen = Promise.resolve(null);
+
+    fileInput.addEventListener('change', function () {
+      chosen = Promise.resolve(null);
+      feedback.innerHTML = '';
+      if (!fileInput.files[0]) return;
+      chosen = resizeImage(fileInput.files[0]).then(function (dataUrl) {
+        preview.innerHTML = '<img src="' + dataUrl + '" alt="">';
+        return dataUrl;
+      }).catch(function (err) {
+        fileInput.value = '';
+        feedback.innerHTML = '<p class="settings-error">' + escapeHtml(err.message) + '</p>';
+        return null;
+      });
+    });
+
+    return function () { return chosen; };
+  }
+
+  // Commits a resized cover to the repo and resolves to its path
+  function saveCover(book, title, dataUrl) {
+    var path = coverPathFor(book, title);
+    return uploadFile(path, dataUrl.split(',')[1], 'Add cover for ' + title).then(function () {
+      rememberCoverPreview(path, dataUrl);
+      return path;
+    });
+  }
+
   // =============================================================
   // RENDER FUNCTIONS
   // =============================================================
 
-  function renderBookCard(book, listId) {
-    var href = 'book.html?id=' + encodeURIComponent(book.id) + '&list=' + encodeURIComponent(listId);
+  function renderBookCard(book) {
+    var href = 'book.html?id=' + encodeURIComponent(book.id);
     return [
       '<a href="' + href + '" class="book-card">',
         '<div class="book-card-cover" aria-hidden="true">',
@@ -964,9 +1261,9 @@
     ].join('');
   }
 
-  function bookGrid(books, listId) {
+  function bookGrid(books) {
     return '<div class="book-grid">' +
-      books.map(function (b) { return renderBookCard(b, listId); }).join('') +
+      books.map(renderBookCard).join('') +
       '</div>';
   }
 
@@ -974,7 +1271,7 @@
   // Books without a finished date go under "Earlier".
   function renderFinished(books) {
     if (!books.some(function (b) { return isIsoDate(b.finished); })) {
-      return bookGrid(books, 'archive-finished');
+      return bookGrid(books);
     }
 
     var groups = {};
@@ -997,17 +1294,17 @@
             year === 'earlier' ? 'Earlier' : year,
             ' <span class="year-count">' + list.length + ' ' + (list.length === 1 ? 'book' : 'books') + '</span>',
           '</h2>',
-          bookGrid(list, 'archive-finished'),
+          bookGrid(list),
         '</section>',
       ].join('');
     }).join('');
   }
 
   // Shows `contentHtml` (a grid of `books` by default), or `emptyHtml` if there are none
-  function fillPanel(panelId, books, listId, emptyHtml, contentHtml) {
+  function fillPanel(panelId, books, emptyHtml, contentHtml) {
     var panel = document.getElementById(panelId);
     if (!panel) return;
-    panel.innerHTML = books.length ? (contentHtml || bookGrid(books, listId)) : emptyHtml;
+    panel.innerHTML = books.length ? (contentHtml || bookGrid(books)) : emptyHtml;
     wireEmptyAddButtons(panel);
   }
 
@@ -1027,7 +1324,7 @@
   // Editing controls are marked data-owner-only in the HTML and hidden by CSS
   // unless body.is-owner is set, i.e. a GitHub token is connected.
   function initNav(defaultSearchList) {
-    document.body.classList.toggle('is-owner', isConfigured());
+    document.body.classList.toggle('is-owner', canEdit());
 
     var btnSearch   = document.getElementById('btn-search');
     var btnSettings = document.getElementById('btn-settings');
@@ -1136,11 +1433,36 @@
       if (panel) panel.setAttribute('aria-labelledby', 'tab-' + t.panelId);
     });
 
-    tabRow.querySelectorAll('.tab-btn').forEach(function (btn) {
-      btn.addEventListener('click', function () { switchTab(tabs, btn.dataset.list); });
+    // The open tab is kept in the URL, so Back and links return to it
+    function openTab(listId) {
+      switchTab(tabs, listId);
+      history.replaceState(null, '', '#' + listId);
+    }
+
+    var buttons = Array.prototype.slice.call(tabRow.querySelectorAll('.tab-btn'));
+    buttons.forEach(function (btn, i) {
+      btn.addEventListener('click', function () { openTab(btn.dataset.list); });
+      btn.addEventListener('keydown', function (e) {
+        var last = buttons.length - 1;
+        var next = {
+          ArrowRight: i === last ? 0 : i + 1,
+          ArrowLeft:  i === 0 ? last : i - 1,
+          Home:       0,
+          End:        last,
+        }[e.key];
+        if (next === undefined || e.metaKey || e.ctrlKey || e.altKey) return;
+        e.preventDefault();
+        buttons[next].focus();
+        openTab(buttons[next].dataset.list);
+      });
     });
 
-    switchTab(tabs, tabs[0].listId);
+    function tabFromUrl() {
+      var listId = location.hash.slice(1);
+      return tabs.some(function (t) { return t.listId === listId; }) ? listId : tabs[0].listId;
+    }
+    window.addEventListener('hashchange', function () { switchTab(tabs, tabFromUrl()); });
+    switchTab(tabs, tabFromUrl());
   }
 
   function switchTab(tabs, activeListId) {
@@ -1148,7 +1470,10 @@
       var btn    = document.querySelector('.tab-btn[data-list="' + t.listId + '"]');
       var panel  = document.getElementById(t.panelId);
       var active = t.listId === activeListId;
-      if (btn)   btn.setAttribute('aria-selected', String(active));
+      if (btn) {
+        btn.setAttribute('aria-selected', String(active));
+        btn.tabIndex = active ? 0 : -1;  // arrow keys move between tabs
+      }
       if (panel) panel.classList.toggle('active', active);
     });
   }
@@ -1165,8 +1490,22 @@
     _renderPage = render;
     loadDB().then(function (db) {
       hideLoading();
+      if (_authProblem) showAuthProblem();
       render(db);
+      var removed = takeUndo();
+      if (removed && canEdit()) offerUndo(removed, 'Removed ' + removed.book.title + '.');
     }).catch(loadFailed);
+  }
+
+  function showAuthProblem() {
+    document.body.classList.remove('is-owner');
+    var notice = document.createElement('div');
+    notice.className = 'notice';
+    notice.setAttribute('role', 'status');
+    notice.innerHTML = '<p>' + escapeHtml(_authProblem) + '</p>' +
+      '<button type="button" class="btn btn-secondary">Reconnect</button>';
+    notice.querySelector('button').addEventListener('click', openSettingsModal);
+    document.querySelector('.page .container').prepend(notice);
   }
 
   function rerenderPage() {
@@ -1192,12 +1531,12 @@
 
       if (grid) {
         grid.hidden    = books.length === 0;
-        grid.innerHTML = books.map(function (b) { return renderBookCard(b, 'currently-reading'); }).join('');
+        grid.innerHTML = books.map(renderBookCard).join('');
       }
 
       if (empty) {
         empty.hidden    = books.length !== 0;
-        empty.innerHTML = books.length ? '' : emptyContent('currently-reading', isConfigured()
+        empty.innerHTML = books.length ? '' : emptyContent('currently-reading', canEdit()
           ? 'Nothing here yet. Add the book you’re reading now.'
           : 'Not reading anything right now.');
         wireEmptyAddButtons(empty);
@@ -1208,7 +1547,7 @@
       var toReadGrid    = document.getElementById('to-read-grid');
       if (toReadSection && toReadGrid) {
         toReadSection.hidden = upNext.length === 0;
-        toReadGrid.innerHTML = upNext.map(function (b) { return renderBookCard(b, 'to-read-bought'); }).join('');
+        toReadGrid.innerHTML = upNext.map(renderBookCard).join('');
       }
     });
   }
@@ -1236,9 +1575,9 @@
     }
 
     showPage(function (db) {
-      fillPanel('panel-bought', db['to-read-bought'], 'to-read-bought',
+      fillPanel('panel-bought', db['to-read-bought'],
         emptyPanel('to-read-bought', 'No books queued up yet.'));
-      fillPanel('panel-someday', db['to-read-someday'], 'to-read-someday',
+      fillPanel('panel-someday', db['to-read-someday'],
         emptyPanel('to-read-someday', 'The someday list is empty.'));
     });
   }
@@ -1258,9 +1597,9 @@
 
     showPage(function (db) {
       var finished = db['archive-finished'];
-      fillPanel('panel-finished', finished, 'archive-finished',
+      fillPanel('panel-finished', finished,
         emptyPanel(null, 'No finished books yet.'), renderFinished(finished));
-      fillPanel('panel-abandoned', db['archive-abandoned'], 'archive-abandoned',
+      fillPanel('panel-abandoned', db['archive-abandoned'],
         emptyPanel(null, 'Nothing abandoned — impressive.'));
     });
   }
@@ -1274,24 +1613,21 @@
 
     var params = new URLSearchParams(location.search);
     var bookId = params.get('id');
-    var listId = params.get('list');
 
-    if (!bookId || !listId) {
+    if (!bookId) {
       location.replace('index.html');
       return;
     }
 
     showPage(function (db) {
-      var list = db[listId];
-      if (!list) { location.replace('index.html'); return; }
-
-      var book = list.find(function (b) { return b.id === bookId; });
-      if (!book) {
+      var listId = findList(db, bookId, params.get('list'));
+      if (!listId) {
         showToast('Book not found.', 'error');
-        setTimeout(function () { location.replace(LIST_PAGE[listId] || 'index.html'); }, 1500);
+        setTimeout(function () { location.replace('index.html'); }, 1500);
         return;
       }
 
+      var book = db[listId].find(function (b) { return b.id === bookId; });
       renderBookDetail(book, listId);
     });
   }
@@ -1319,7 +1655,7 @@
           '<p class="book-detail-author">'  + escapeHtml(book.author) + '</p>',
           bookDatesHtml(book),
           // book.isbn ? '<p class="book-detail-isbn">ISBN ' + escapeHtml(book.isbn) + '</p>' : '',
-          isConfigured() ? [
+          canEdit() ? [
             '<div class="book-actions-group" id="move-action">',
               '<div class="move-action-btns">',
                 '<button class="btn btn-secondary" id="btn-move">Move book</button>',
@@ -1370,9 +1706,9 @@
         btn.textContent = 'Saving…';
 
         if (target === '__remove__') {
-          removeBook(book.id, currentList).then(function () {
-            showToast('Book removed.', 'default');
-            setTimeout(function () { location.replace(backPage); }, 400);
+          removeBook(book.id, currentList).then(function (removed) {
+            saveUndo(removed);
+            location.replace(backPage);
           }).catch(function (err) {
             console.error(err);
             btn.disabled    = false;
@@ -1445,11 +1781,7 @@
               '<div class="edit-cover-fields">',
                 textField('edit-cover', 'Cover', book.cover,
                   'A path like <code>covers/my-book.jpg</code>, or an image URL.'),
-                '<div class="field">',
-                  '<label for="edit-cover-file">Or upload a new cover</label>',
-                  '<input type="file" id="edit-cover-file" accept="image/*">',
-                  '<p class="field-note">Resized to ' + COVER_WIDTH + '&#8201;px wide and saved to <code>covers/</code> in your repo.</p>',
-                '</div>',
+                coverFileField('edit-cover-file', 'Or upload a new cover'),
               '</div>',
             '</div>',
             '<div class="field-row">',
@@ -1472,26 +1804,12 @@
       return el ? el.value.trim() : '';
     }
 
-    var fileInput = overlay.querySelector('#edit-cover-file');
-    var preview   = overlay.querySelector('#edit-cover-preview');
-    var feedback  = overlay.querySelector('#edit-feedback');
-    var pending   = null;  // resized data URL of a chosen file
+    var feedback    = overlay.querySelector('#edit-feedback');
+    var chosenCover = wireCoverUpload(
+      overlay.querySelector('#edit-cover-file'), overlay.querySelector('#edit-cover-preview'), feedback);
 
     overlay.querySelector('.modal-close').addEventListener('click', closeModal);
     overlay.querySelector('#btn-edit-cancel').addEventListener('click', closeModal);
-
-    fileInput.addEventListener('change', function () {
-      pending = null;
-      feedback.innerHTML = '';
-      if (!fileInput.files[0]) return;
-      resizeImage(fileInput.files[0]).then(function (dataUrl) {
-        pending = dataUrl;
-        preview.innerHTML = '<img src="' + dataUrl + '" alt="">';
-      }).catch(function (err) {
-        fileInput.value = '';
-        feedback.innerHTML = '<p class="settings-error">' + escapeHtml(err.message) + '</p>';
-      });
-    });
 
     overlay.querySelector('#edit-form').addEventListener('submit', function (e) {
       e.preventDefault();
@@ -1506,20 +1824,14 @@
       btn.textContent = 'Saving…';
       feedback.innerHTML = '';
 
-      var uploading = !!pending;
-      var coverStep = Promise.resolve(value('edit-cover'));
-      if (uploading) {
-        var path = coverPathFor(book, title);
-        coverStep = uploadFile(path, pending.split(',')[1], 'Add cover for ' + title).then(function () {
-          rememberCoverPreview(path, pending);
-          return path;
-        });
-      }
-
-      coverStep.then(function (cover) {
+      var uploading = false;
+      chosenCover().then(function (dataUrl) {
+        uploading = !!dataUrl;
+        return dataUrl ? saveCover(book, title, dataUrl) : value('edit-cover');
+      }).then(function (cover) {
         var fields = {
           title:    title,
-          author:   value('edit-author') || 'Unknown Author',
+          author:   value('edit-author') || UNKNOWN_AUTHOR,
           cover:    cover,
           started:  value('edit-started'),
           finished: value('edit-finished'),
@@ -1547,7 +1859,7 @@
 
   // The contents of an empty state; pass a listId to include an "Add a book" button (owner only)
   function emptyContent(listId, message) {
-    var addBtn = listId && isConfigured()
+    var addBtn = listId && canEdit()
       ? '<button class="btn btn-primary empty-add-btn" data-list="' + listId + '">' + ICON_PLUS + ' Add a book</button>'
       : '';
     return ICON_BOOK_OPEN + '<p>' + escapeHtml(message) + '</p>' + addBtn;
