@@ -8,12 +8,6 @@
 - cover: covers/drunk-on-all.jpg
 - isbn: 1250807344
 
-### Bowling with Corpses and Other Strange Tales from Lands Unknown
-- id: 1779445596722
-- author: Mike Mignola
-- cover: covers/bowling-with-corpses.jpg
-- isbn: 1506745881
-
 ### Stories of Your Life and Others
 - id: 1780857167907
 - author: Ted Chiang
@@ -85,6 +79,13 @@
 - author: Anthony Bourdain
 - cover: covers/kitchen-confidential.jpg
 - isbn: 1408820854
+- finished: 2027-01-01
+
+### Bowling with Corpses and Other Strange Tales from Lands Unknown
+- id: 1779445596722
+- author: Mike Mignola
+- cover: covers/bowling-with-corpses.jpg
+- isbn: 1506745881
 - finished: 2027-01-01
 
 ## archive-abandoned
