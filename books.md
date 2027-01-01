@@ -20,12 +20,6 @@
 - cover: covers/stories-of-your-life.jpg
 - isbn: 1931520720
 
-### Slewfoot
-- id: 1780858831637
-- author: Brom
-- cover: covers/slewfoot.jpg
-- isbn: 9781250621986
-
 ## to-read-bought
 
 ### Wuthering Heights
@@ -94,4 +88,11 @@
 - finished: 2027-01-01
 
 ## archive-abandoned
+
+### Slewfoot
+- id: 1780858831637
+- author: Brom
+- cover: covers/slewfoot.jpg
+- isbn: 9781250621986
+- abandoned: 2027-01-01
 
