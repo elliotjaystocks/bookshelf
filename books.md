@@ -8,12 +8,6 @@
 - cover: covers/drunk-on-all.jpg
 - isbn: 1250807344
 
-### Kitchen Confidential
-- id: 1779445582861
-- author: Anthony Bourdain
-- cover: covers/kitchen-confidential.jpg
-- isbn: 1408820854
-
 ### Bowling with Corpses and Other Strange Tales from Lands Unknown
 - id: 1779445596722
 - author: Mike Mignola
@@ -91,6 +85,13 @@
 - author: Elliot Jay Stocks
 - cover: covers/upot.png
 - isbn: 9780760383384
+
+### Kitchen Confidential
+- id: 1779445582861
+- author: Anthony Bourdain
+- cover: covers/kitchen-confidential.jpg
+- isbn: 1408820854
+- finished: 2027-01-01
 
 ## archive-abandoned
 
